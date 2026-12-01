@@ -1,0 +1,49 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { buildManifest, sha256File } = require('../../scripts/release/make-manifest');
+const { castEvidence } = require('../../scripts/release/cast-sim');
+const { extractChangeNumbers } = require('../../scripts/gate/completeness');
+const { buildNote, writeEvidence } = require('../../scripts/gate/write-evidence');
+
+const declared = { feature_ids: ['56'], change_ids: [{ number: 'CHG0030032', sys_id: 'a'.repeat(32) }] };
+
+test('manifest: campi del manifest logico §9.4 e digest', () => {
+  const m = buildManifest({ declared, digest: `sha256:${'b'.repeat(64)}`, version: '1.7.0', buildId: 42, now: new Date('2026-12-01T10:00:00Z') });
+  assert.deepEqual(Object.keys(m).sort(), ['artifact_digest', 'build_id', 'change_ids', 'created_at', 'feature_ids', 'package_id', 'test_evidence_refs', 'version']);
+  assert.equal(m.build_id, '42'); assert.match(m.package_id, /^pkg-1\.7\.0-b{12}$/);
+});
+test('manifest: senza CHG dichiarate -> errore', () => {
+  assert.throws(() => buildManifest({ declared: { change_ids: [] }, digest: 'sha256:x', version: '1', buildId: 1 }), /change_ids/);
+});
+test('digest dipende dal contenuto', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dg-'));
+  const f = path.join(d, 'a'); fs.writeFileSync(f, 'uno'); const h1 = sha256File(f);
+  fs.writeFileSync(f, 'due'); assert.notEqual(h1, sha256File(f)); assert.match(h1, /^sha256:[0-9a-f]{64}$/);
+});
+test('CAST simulato: solo OK|KO', () => {
+  assert.equal(castEvidence({ result: 'KO', digest: 'sha256:x' }).result, 'KO');
+  assert.throws(() => castEvidence({ result: 'ok', digest: 'sha256:x' }), /non valido/);
+  assert.throws(() => castEvidence({ result: 'OK' }), /digest/);
+});
+test('completezza: estrae CHG da messaggi e nomi di branch', () => {
+  const log = 'Merge pull request #3 from SaraGaviano/feature/CHG0030032\nfix CHG0030032 e CHG0030040\nCHG12';
+  assert.deepEqual(extractChangeNumbers(log), ['CHG0030032', 'CHG0030040']);
+});
+test('evidenze: nota senza segreti e PATCH solo su work_notes', async () => {
+  const gate = { decision: 'DENY', package_id: 'pkg-1', artifact_digest: 'sha256:x', reasons: [{ decision: 'DENY', code: 'CAST_KO', message: 'CAST KO' }], run_url: 'https://github.com/o/r/actions/runs/1' };
+  const note = buildNote({ gate, environment: 'test' });
+  assert.match(note, /Gate: DENY/); assert.match(note, /CAST_KO/);
+  const calls = [];
+  await writeEvidence({ instanceUrl: 'https://demo.example.com', user: 'ev', password: 'pw', manifest: declared, note,
+    fetchImpl: async (url, opt) => { calls.push({ url, opt }); return { ok: true, status: 200 }; } });
+  assert.equal(calls.length, 1); assert.equal(calls[0].opt.method, 'PATCH');
+  assert.deepEqual(Object.keys(JSON.parse(calls[0].opt.body)), ['work_notes']);
+});
+test('evidenze: errore HTTP -> eccezione; credenziali mancanti -> eccezione', async () => {
+  await assert.rejects(writeEvidence({ instanceUrl: 'https://x', user: 'u', password: 'p', manifest: declared, note: 'n', fetchImpl: async () => ({ ok: false, status: 403 }) }), /CHG0030032: HTTP 403/);
+  await assert.rejects(writeEvidence({ instanceUrl: 'https://x', user: '', password: '', manifest: declared, note: 'n' }), /credenziali/);
+});
