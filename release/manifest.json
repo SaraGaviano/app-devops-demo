@@ -1,6 +1,7 @@
 {
   "feature_ids": ["56"],
   "change_ids": [
-    { "number": "CHG0030032", "sys_id": "640de8db8770db98df1c0f6e8bbb3523" }
+    { "number": "CHG0030032", "sys_id": "640de8db8770db98df1c0f6e8bbb3523" },
+    { "number": "CHG0030033", "sys_id": "6a5d60ab87301b10df1c0f6e8bbb3554" }
   ]
 }
