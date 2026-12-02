@@ -50,7 +50,11 @@ test('evidenze: la nota riporta lo stato del deploy dal file test-evidence (depl
   assert.doesNotMatch(note, /undefined/);
 });
 test('evidenze: timeout e errore di rete diventano un errore esplicito, senza restare appesi', async () => {
-  const hang = (url, opt) => new Promise((_, rej) => { opt.signal.addEventListener('abort', () => rej(Object.assign(new Error('t'), { name: 'TimeoutError' }))); });
+  // Il timer di AbortSignal.timeout non tiene vivo il processo (Node 22): un timer vero evita che il test venga annullato.
+  const hang = (url, opt) => new Promise((_, rej) => {
+    const keepAlive = setTimeout(() => {}, 2000);
+    opt.signal.addEventListener('abort', () => { clearTimeout(keepAlive); rej(Object.assign(new Error('t'), { name: 'TimeoutError' })); });
+  });
   await assert.rejects(writeEvidence({ instanceUrl: 'https://x', user: 'u', password: 'p', manifest: declared, note: 'n', fetchImpl: hang, timeoutMs: 20 }), /CHG0030032: timeout/);
   await assert.rejects(writeEvidence({ instanceUrl: 'https://x', user: 'u', password: 'p', manifest: declared, note: 'n', fetchImpl: async () => { throw new Error('ECONNRESET'); } }), /errore di rete/);
 });
