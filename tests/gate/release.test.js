@@ -43,6 +43,12 @@ test('evidenze: nota senza segreti e PATCH solo su work_notes', async () => {
   assert.equal(calls.length, 1); assert.equal(calls[0].opt.method, 'PATCH');
   assert.deepEqual(Object.keys(JSON.parse(calls[0].opt.body)), ['work_notes']);
 });
+test('evidenze: la nota riporta lo stato del deploy dal file test-evidence (deploy_status)', () => {
+  const gate = { decision: 'ALLOW', reasons: [] };
+  const note = buildNote({ gate, deploy: { deploy_status: 'success', finished_at: '2026-12-02T15:16:20Z' }, environment: 'test' });
+  assert.match(note, /Deploy test: success \(2026-12-02T15:16:20Z\)/);
+  assert.doesNotMatch(note, /undefined/);
+});
 test('evidenze: errore HTTP -> eccezione; credenziali mancanti -> eccezione', async () => {
   await assert.rejects(writeEvidence({ instanceUrl: 'https://x', user: 'u', password: 'p', manifest: declared, note: 'n', fetchImpl: async () => ({ ok: false, status: 403 }) }), /CHG0030032: HTTP 403/);
   await assert.rejects(writeEvidence({ instanceUrl: 'https://x', user: '', password: '', manifest: declared, note: 'n' }), /credenziali/);

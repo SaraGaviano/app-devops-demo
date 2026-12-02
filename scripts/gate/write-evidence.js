@@ -10,7 +10,7 @@ function buildNote({ gate, deploy, environment }) {
   if (gate.package_id) lines.push(`Pacchetto: ${gate.package_id}`);
   if (gate.artifact_digest) lines.push(`Digest: ${gate.artifact_digest}`);
   for (const r of gate.reasons || []) lines.push(`- ${r.decision} ${r.code}: ${r.message}`);
-  if (deploy) lines.push(`Deploy ${environment}: ${deploy.status}${deploy.finished_at ? ` (${deploy.finished_at})` : ''}`);
+  if (deploy) lines.push(`Deploy ${environment}: ${deploy.deploy_status || deploy.status || 'sconosciuto'}${deploy.finished_at ? ` (${deploy.finished_at})` : ''}`);
   if (gate.run_url) lines.push(`Run: ${gate.run_url}`);
   return lines.join('\n');
 }
