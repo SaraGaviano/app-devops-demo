@@ -15,7 +15,7 @@ function buildNote({ gate, deploy, environment }) {
   return lines.join('\n');
 }
 
-async function writeEvidence({ instanceUrl, user, password, manifest, note, fetchImpl = globalThis.fetch }) {
+async function writeEvidence({ instanceUrl, user, password, manifest, note, fetchImpl = globalThis.fetch, timeoutMs = 30000 }) {
   if (!instanceUrl || !user || !password) throw new Error('credenziali di scrittura evidenze non configurate');
   const base = String(instanceUrl).replace(/\/+$/, '');
   const auth = `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}`;
@@ -25,8 +25,9 @@ async function writeEvidence({ instanceUrl, user, password, manifest, note, fetc
       method: 'PATCH',
       headers: { Authorization: auth, 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ work_notes: note }),
-    });
-    if (!res.ok) failures.push(`${c.number}: HTTP ${res.status}`);
+      signal: AbortSignal.timeout(timeoutMs),
+    }).catch((e) => ({ ok: false, status: e.name === 'TimeoutError' ? 'timeout' : 'errore di rete' }));
+    if (!res.ok) failures.push(`${c.number}: ${typeof res.status === 'number' ? `HTTP ${res.status}` : res.status}`);
   }
   if (failures.length) throw new Error(`scrittura evidenze fallita: ${failures.join('; ')}`);
 }

@@ -13,7 +13,7 @@ const declared = { feature_ids: ['56'], change_ids: [{ number: 'CHG0030032', sys
 
 test('manifest: campi del manifest logico §9.4 e digest', () => {
   const m = buildManifest({ declared, digest: `sha256:${'b'.repeat(64)}`, version: '1.7.0', buildId: 42, now: new Date('2026-12-01T10:00:00Z') });
-  assert.deepEqual(Object.keys(m).sort(), ['artifact_digest', 'build_id', 'change_ids', 'created_at', 'feature_ids', 'package_id', 'test_evidence_refs', 'version']);
+  assert.deepEqual(Object.keys(m).sort(), ['artifact_digest', 'build_id', 'change_ids', 'created_at', 'feature_ids', 'package_id', 'source_sha', 'test_evidence_refs', 'version']);
   assert.equal(m.build_id, '42'); assert.match(m.package_id, /^pkg-1\.7\.0-b{12}$/);
 });
 test('manifest: senza CHG dichiarate -> errore', () => {
@@ -48,6 +48,15 @@ test('evidenze: la nota riporta lo stato del deploy dal file test-evidence (depl
   const note = buildNote({ gate, deploy: { deploy_status: 'success', finished_at: '2026-12-02T15:16:20Z' }, environment: 'test' });
   assert.match(note, /Deploy test: success \(2026-12-02T15:16:20Z\)/);
   assert.doesNotMatch(note, /undefined/);
+});
+test('evidenze: timeout e errore di rete diventano un errore esplicito, senza restare appesi', async () => {
+  const hang = (url, opt) => new Promise((_, rej) => { opt.signal.addEventListener('abort', () => rej(Object.assign(new Error('t'), { name: 'TimeoutError' }))); });
+  await assert.rejects(writeEvidence({ instanceUrl: 'https://x', user: 'u', password: 'p', manifest: declared, note: 'n', fetchImpl: hang, timeoutMs: 20 }), /CHG0030032: timeout/);
+  await assert.rejects(writeEvidence({ instanceUrl: 'https://x', user: 'u', password: 'p', manifest: declared, note: 'n', fetchImpl: async () => { throw new Error('ECONNRESET'); } }), /errore di rete/);
+});
+test('manifest: registra il commit sorgente (source_sha)', () => {
+  const m = buildManifest({ declared, digest: `sha256:${'b'.repeat(64)}`, version: '1.7.0', buildId: 42, sourceSha: 'abc123' });
+  assert.equal(m.source_sha, 'abc123');
 });
 test('evidenze: errore HTTP -> eccezione; credenziali mancanti -> eccezione', async () => {
   await assert.rejects(writeEvidence({ instanceUrl: 'https://x', user: 'u', password: 'p', manifest: declared, note: 'n', fetchImpl: async () => ({ ok: false, status: 403 }) }), /CHG0030032: HTTP 403/);

@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 
 function sha256File(p) { return `sha256:${crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex')}`; }
 
-function buildManifest({ declared, digest, version, buildId, now = new Date() }) {
+function buildManifest({ declared, digest, version, buildId, sourceSha = 'local', now = new Date() }) {
   if (!declared || !Array.isArray(declared.change_ids) || declared.change_ids.length === 0) {
     throw new Error('release/manifest.json: change_ids vuoto o mancante');
   }
@@ -16,6 +16,7 @@ function buildManifest({ declared, digest, version, buildId, now = new Date() })
     version,
     artifact_digest: digest,
     build_id: String(buildId),
+    source_sha: String(sourceSha),
     feature_ids: declared.feature_ids || [],
     change_ids: declared.change_ids,
     created_at: now.toISOString(),
@@ -34,6 +35,7 @@ if (require.main === module) {
     digest: sha256File(artifactPath),
     version,
     buildId: process.env.GITHUB_RUN_ID || 'local',
+    sourceSha: process.env.GITHUB_SHA || 'local',
   });
   fs.writeFileSync(outPath, `${JSON.stringify(m, null, 2)}\n`);
   console.log(`Manifest ${m.package_id} (${m.artifact_digest})`);

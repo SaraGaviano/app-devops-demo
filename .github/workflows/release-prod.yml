@@ -107,6 +107,8 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           name: release-package
@@ -123,7 +125,10 @@ jobs:
       - name: Tag del rilascio
         run: |
           tag="prod-$(jq -r .version pkg/manifest.json)"
-          git tag "$tag" "$GITHUB_SHA" && git push origin "refs/tags/$tag"
+          # il tag marca il commit da cui e' stato costruito il pacchetto (manifest.source_sha); i manifest vecchi non lo hanno
+          sha="$(jq -r '.source_sha // empty' pkg/manifest.json)"
+          if [ -z "$sha" ] || [ "$sha" = "local" ] || ! git cat-file -e "$sha^{commit}" 2>/dev/null; then sha="$GITHUB_SHA"; fi
+          git tag "$tag" "$sha" && git push origin "refs/tags/$tag"
       - name: Evidenza di deploy
         if: always()
         env:
