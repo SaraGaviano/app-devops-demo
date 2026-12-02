@@ -1,0 +1,168 @@
+name: Release PROD
+
+# PROD: nessuna ricostruzione. Si rilascia l'artefatto accettato in TEST (stesso digest), dopo il gate:
+# verifica live delle CHG su ServiceNow, collaudo TEST chiuso, evidenza TEST valida.
+on:
+  workflow_dispatch:
+    inputs:
+      test_run_id:
+        description: 'ID della run di Release TEST che ha accettato l''artefatto'
+        required: true
+        type: string
+      package_run_id:
+        description: 'Solo demo T13: run da cui prelevare il pacchetto se diversa da quella accettata in TEST (vuoto = stessa run)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-prod
+  cancel-in-progress: false
+
+env:
+  GATE_WAIT_TIMEOUT_SECONDS: '120'
+  GATE_POLL_SECONDS: '15'
+
+jobs:
+  validate:
+    name: Verifica input
+    runs-on: ubuntu-latest
+    outputs:
+      test_run_id: ${{ steps.v.outputs.test_run_id }}
+      package_run_id: ${{ steps.v.outputs.package_run_id }}
+    steps:
+      - id: v
+        env:
+          TEST_RUN_ID: ${{ inputs.test_run_id }}
+          PACKAGE_RUN_ID: ${{ inputs.package_run_id }}
+        run: |
+          [ "${GITHUB_REF}" = "refs/heads/main" ] || { echo "::error::Il rilascio in PROD parte solo da main (ref: ${GITHUB_REF})"; exit 1; }
+          [[ "$TEST_RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::test_run_id deve essere numerico"; exit 1; }
+          PACKAGE_RUN_ID="${PACKAGE_RUN_ID:-$TEST_RUN_ID}"
+          [[ "$PACKAGE_RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::package_run_id deve essere numerico"; exit 1; }
+          echo "test_run_id=$TEST_RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "package_run_id=$PACKAGE_RUN_ID" >> "$GITHUB_OUTPUT"
+
+  gate:
+    name: Gate PROD
+    needs: validate
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.dig.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: pkg
+          run-id: ${{ needs.validate.outputs.package_run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-evidence
+          path: evidence
+          run-id: ${{ needs.validate.outputs.test_run_id }}
+          github-token: ${{ github.token }}
+        continue-on-error: true # assenza -> il gate risponde DENY con motivo esplicito
+      - name: Metadati della run TEST (fonte GitHub, non l'artefatto)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST_RUN_ID: ${{ needs.validate.outputs.test_run_id }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${TEST_RUN_ID}" \
+            --jq '{conclusion: .conclusion, path: .path, head_branch: .head_branch}' > test-run.json || echo '{}' > test-run.json
+      - name: Gate (legge le CHG su ServiceNow, sola lettura)
+        env:
+          SN_INSTANCE_URL: ${{ vars.SN_INSTANCE_URL }}
+          SN_GATE_USER: ${{ secrets.SN_GATE_USER }}
+          SN_GATE_PASSWORD: ${{ secrets.SN_GATE_PASSWORD }}
+        run: >
+          node scripts/gate/cli.js --env prod --manifest pkg/manifest.json --artifact pkg/app.tgz
+          --test-evidence evidence/test-evidence.json --test-run test-run.json --out gate-result.json
+      - id: dig
+        run: echo "digest=$(jq -r .artifact_digest pkg/manifest.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-result
+          path: gate-result.json
+          if-no-files-found: ignore
+
+  deploy:
+    name: Deploy PROD
+    needs: [validate, gate]
+    runs-on: ubuntu-latest
+    environment: prod
+    permissions:
+      contents: write # solo per il tag prod-* che marca l'ultimo rilascio (base della verifica di completezza)
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: pkg
+          run-id: ${{ needs.validate.outputs.package_run_id }}
+          github-token: ${{ github.token }}
+      - name: Verifica digest (stesso valore approvato dal gate) e deploy simulato
+        env:
+          APPROVED_DIGEST: ${{ needs.gate.outputs.digest }}
+        run: |
+          actual="sha256:$(sha256sum pkg/app.tgz | cut -d' ' -f1)"
+          [ "$APPROVED_DIGEST" = "$actual" ] || { echo "::error::L'artefatto non e' quello approvato dal gate"; exit 1; }
+          echo "Deploy simulato in PROD di ${actual}"
+      - name: Tag del rilascio
+        run: |
+          tag="prod-$(jq -r .version pkg/manifest.json)"
+          git tag "$tag" "$GITHUB_SHA" && git push origin "refs/tags/$tag"
+      - name: Evidenza di deploy
+        if: always()
+        env:
+          DEPLOY_STATUS: ${{ job.status }}
+        run: |
+          jq -n --arg status "$DEPLOY_STATUS" --arg run "$GITHUB_RUN_ID" --arg ts "$(date -u +%FT%TZ)" --slurpfile m pkg/manifest.json \
+            '{environment:"prod", deploy_status:$status, run_id:$run, finished_at:$ts, package_id:$m[0].package_id, digest:$m[0].artifact_digest}' > prod-evidence.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prod-evidence
+          path: prod-evidence.json
+
+  evidence:
+    name: Evidenze sulle CHG
+    needs: [validate, gate, deploy]
+    if: ${{ always() && needs.validate.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: pkg
+          run-id: ${{ needs.validate.outputs.package_run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: gate-result
+          path: ev
+        continue-on-error: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: prod-evidence
+          path: ev
+        continue-on-error: true
+      - name: Scrivi esito sulle CHG (identita' separata dal gate)
+        env:
+          SN_INSTANCE_URL: ${{ vars.SN_INSTANCE_URL }}
+          SN_EVIDENCE_USER: ${{ secrets.SN_EVIDENCE_USER }}
+          SN_EVIDENCE_PASSWORD: ${{ secrets.SN_EVIDENCE_PASSWORD }}
+        run: node scripts/gate/write-evidence.js prod ev/gate-result.json pkg/manifest.json ev/prod-evidence.json

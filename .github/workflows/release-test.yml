@@ -1,0 +1,181 @@
+name: Release TEST
+
+# TEST: build, pacchetto + manifest, CAST simulato, gate ServiceNow, deploy, evidenze sulle CHG.
+# Le CHG sono quelle dichiarate in release/manifest.json: esistono gia' (nate dal RITM), non se ne crea nessuna (DD07).
+on:
+  workflow_dispatch:
+    inputs:
+      cast_result:
+        description: 'Esito del CAST simulato'
+        type: choice
+        options: [OK, KO]
+        default: OK
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-test
+  cancel-in-progress: false
+
+env:
+  GATE_WAIT_TIMEOUT_SECONDS: '120'
+  GATE_POLL_SECONDS: '15'
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Solo da main
+        run: |
+          [ "${GITHUB_REF}" = "refs/heads/main" ] || { echo "::error::Il rilascio in TEST parte solo da main (ref: ${GITHUB_REF})"; exit 1; }
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build e test
+        run: |
+          npm run build
+          npm test
+      - name: Pacchetto e manifest
+        run: |
+          mkdir -p dist
+          scripts/release/package.sh dist/app.tgz
+          node scripts/release/make-manifest.js release/manifest.json dist/app.tgz "1.${GITHUB_RUN_NUMBER}.0" dist/manifest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: |
+            dist/app.tgz
+            dist/manifest.json
+          if-no-files-found: error
+      - name: ServiceNow Register Artifact
+        continue-on-error: true
+        uses: ServiceNow/servicenow-devops-register-artifact@v7.1.0
+        with:
+          devops-integration-user-name: ${{ secrets.SN_USER }}
+          devops-integration-user-password: ${{ secrets.SN_PASSWORD }}
+          instance-url: ${{ vars.SN_INSTANCE_URL }}
+          tool-id: ${{ secrets.SN_ORCHESTRATION_TOOL_ID }}
+          context-github: ${{ toJSON(github) }}
+          job-name: 'Build'
+          artifacts: '[{"name": "com:app-devops-demo","version": "1.${{ github.run_number }}","semanticVersion": "1.${{ github.run_number }}.0","repositoryName": "${{ github.repository }}"}]'
+
+  cast:
+    name: CAST (simulato)
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: pkg
+      - name: CAST simulato
+        env:
+          CAST_RESULT: ${{ inputs.cast_result }}
+        run: |
+          digest=$(node -p "require('./pkg/manifest.json').artifact_digest")
+          node scripts/release/cast-sim.js "$CAST_RESULT" "$digest" cast-evidence.json
+          echo "### CAST simulato: ${CAST_RESULT}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cast-evidence
+          path: cast-evidence.json
+
+  gate:
+    name: Gate TEST
+    needs: [build, cast]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: pkg
+      - uses: actions/download-artifact@v4
+        with:
+          name: cast-evidence
+          path: evidence
+      - name: Gate (legge le CHG su ServiceNow, sola lettura)
+        env:
+          SN_INSTANCE_URL: ${{ vars.SN_INSTANCE_URL }}
+          SN_GATE_USER: ${{ secrets.SN_GATE_USER }}
+          SN_GATE_PASSWORD: ${{ secrets.SN_GATE_PASSWORD }}
+        run: >
+          node scripts/gate/cli.js --env test --manifest pkg/manifest.json --artifact pkg/app.tgz
+          --cast evidence/cast-evidence.json --out gate-result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-result
+          path: gate-result.json
+          if-no-files-found: ignore
+
+  deploy:
+    name: Deploy TEST
+    needs: gate
+    runs-on: ubuntu-latest
+    environment: test
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: pkg
+      - uses: actions/download-artifact@v4
+        with:
+          name: cast-evidence
+          path: evidence
+      - name: Verifica digest e deploy simulato
+        run: |
+          expected=$(jq -r .artifact_digest pkg/manifest.json)
+          actual="sha256:$(sha256sum pkg/app.tgz | cut -d' ' -f1)"
+          [ "$expected" = "$actual" ] || { echo "::error::Digest dell'artefatto diverso dal manifest"; exit 1; }
+          echo "Deploy simulato in TEST di ${actual}"
+      - name: Evidenza di deploy
+        if: always()
+        env:
+          DEPLOY_STATUS: ${{ job.status }}
+        run: |
+          jq -n --arg status "$DEPLOY_STATUS" --arg run "$GITHUB_RUN_ID" --arg ts "$(date -u +%FT%TZ)" \
+            --slurpfile m pkg/manifest.json --slurpfile c evidence/cast-evidence.json \
+            '{environment:"test", deploy_status:$status, run_id:$run, finished_at:$ts, package_id:$m[0].package_id, digest:$m[0].artifact_digest, cast_result:$c[0].result, change_ids:$m[0].change_ids}' > test-evidence.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-evidence
+          path: test-evidence.json
+
+  evidence:
+    name: Evidenze sulle CHG
+    needs: [build, gate, deploy]
+    if: ${{ always() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: pkg
+      - uses: actions/download-artifact@v4
+        with:
+          name: gate-result
+          path: ev
+        continue-on-error: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-evidence
+          path: ev
+        continue-on-error: true
+      - name: Scrivi esito sulle CHG (identita' separata dal gate)
+        env:
+          SN_INSTANCE_URL: ${{ vars.SN_INSTANCE_URL }}
+          SN_EVIDENCE_USER: ${{ secrets.SN_EVIDENCE_USER }}
+          SN_EVIDENCE_PASSWORD: ${{ secrets.SN_EVIDENCE_PASSWORD }}
+        run: node scripts/gate/write-evidence.js test ev/gate-result.json pkg/manifest.json ev/test-evidence.json

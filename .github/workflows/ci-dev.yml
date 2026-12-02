@@ -1,0 +1,46 @@
+name: CI DEV
+
+# DEV: sviluppo e rilascio liberi (DD03, variante B). Nessun gate ServiceNow.
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build
+        run: npm run build
+      - name: Test (app e gate)
+        run: npm test
+      # Tracciamento Change Velocity. Da verificare in F4.4 che la pipeline nuova venga riconosciuta;
+      # non e' un controllo di sicurezza, quindi un errore qui non blocca DEV.
+      - name: ServiceNow Register Artifact
+        continue-on-error: true
+        uses: ServiceNow/servicenow-devops-register-artifact@v7.1.0
+        with:
+          devops-integration-user-name: ${{ secrets.SN_USER }}
+          devops-integration-user-password: ${{ secrets.SN_PASSWORD }}
+          instance-url: ${{ vars.SN_INSTANCE_URL }}
+          tool-id: ${{ secrets.SN_ORCHESTRATION_TOOL_ID }}
+          context-github: ${{ toJSON(github) }}
+          job-name: 'Build'
+          artifacts: '[{"name": "com:app-devops-demo","version": "1.${{ github.run_number }}","semanticVersion": "1.${{ github.run_number }}.0","repositoryName": "${{ github.repository }}"}]'
+
+  deploy-dev:
+    name: Deploy DEV
+    needs: build
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - name: Deploy simulato in DEV
+        run: echo "Deploy simulato in DEV del commit ${GITHUB_SHA}"
