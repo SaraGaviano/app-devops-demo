@@ -37,19 +37,27 @@ function createReader({ instanceUrl, user, password, fetchImpl = globalThis.fetc
     throw new SnUnavailableError(`${table} non raggiungibile dopo ${retries + 1} tentativi (${last})`);
   }
 
+  // Con sysparm_display_value=all ogni campo e' {value, display_value}. Lo stato porta con se' l'etichetta
+  // dell'istanza (state_label): il gate confronta le etichette e non codifica valori numerici, senza leggere sys_choice.
+  const flat = (v) => (v !== null && typeof v === 'object' && 'value' in v ? v.value : v);
+  const label = (v) => (v !== null && typeof v === 'object' ? v.display_value : undefined);
+  const normalize = (row) => {
+    const out = {};
+    for (const [k, v] of Object.entries(row)) out[k] = flat(v);
+    out.state_label = label(row.state);
+    return out;
+  };
+
   return {
     async findChangesByNumber(number) {
       if (!/^CHG\d{7,}$/.test(number)) throw new Error('numero CHG non valido');
-      return get('change_request', `number=${number}`, ['sys_id', 'number', 'state', 'approval', 'type', 'start_date', 'end_date']);
+      const rows = await get('change_request', `number=${number}`, ['sys_id', 'number', 'state', 'approval', 'type', 'start_date', 'end_date'], { sysparm_display_value: 'all' });
+      return rows.map(normalize);
     },
     async findChangeTasks(changeSysId) {
       if (!/^[0-9a-f]{32}$/.test(changeSysId)) throw new Error('sys_id non valido');
-      return get('change_task', `change_request=${changeSysId}`, ['sys_id', 'number', 'change_task_type', 'state', 'close_code']);
-    },
-    // label -> value, dalle choice dell'istanza (nessun valore numerico hardcodato)
-    async getChoices(table, element) {
-      const rows = await get('sys_choice', `name=${table}^element=${element}^inactive=false^language=en`, ['value', 'label']);
-      return Object.fromEntries(rows.map((r) => [r.label, r.value]));
+      const rows = await get('change_task', `change_request=${changeSysId}`, ['sys_id', 'number', 'change_task_type', 'state', 'close_code'], { sysparm_display_value: 'all' });
+      return rows.map(normalize);
     },
   };
 }

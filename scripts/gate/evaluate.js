@@ -7,7 +7,7 @@ const DECISION = Object.freeze({ ALLOW: 'ALLOW', WAIT: 'WAIT', DENY: 'DENY', UNA
 const RANK = { ALLOW: 0, WAIT: 1, UNAVAILABLE: 2, DENY: 3 };
 
 const DEFAULT_CONFIG = Object.freeze({
-  // Etichette (non valori numerici) lette dalle choice dell'istanza.
+  // Etichette di stato come le restituisce l'istanza (display value), non valori numerici.
   labels: { implement: 'Implement', canceled: 'Canceled', review: 'Review', closed: 'Closed' },
   taskLabels: { closed: 'Closed', canceled: 'Canceled' },
   requiredChangeType: 'normal',
@@ -65,11 +65,7 @@ function parseSnDate(s) {
   return t;
 }
 
-function choiceValue(choices, label) {
-  return choices && Object.prototype.hasOwnProperty.call(choices, label) ? choices[label] : undefined;
-}
-
-async function evaluateChange(declared, ctx, choices) {
+async function evaluateChange(declared, ctx) {
   const { env, reader, now, config } = ctx;
   const n = declared.number;
   const out = [];
@@ -93,30 +89,27 @@ async function evaluateChange(declared, ctx, choices) {
     }
   }
 
+  // Gli stati si confrontano per etichetta restituita dall'istanza (state_label), non per valore numerico.
   const L = config.labels;
-  const vImpl = choiceValue(choices.state, L.implement);
-  const vCanc = choiceValue(choices.state, L.canceled);
-  const vRev = choiceValue(choices.state, L.review);
-  const vClosed = choiceValue(choices.state, L.closed);
-  if ([vImpl, vCanc, vRev, vClosed].some((v) => v === undefined)) {
-    push(DECISION.DENY, 'STATE_CHOICE_MISSING', 'impossibile risolvere gli stati dalle choice dell\'istanza.');
+  if (!chg.state_label) {
+    push(DECISION.DENY, 'STATE_LABEL_MISSING', 'etichetta dello stato non disponibile sulla CHG.');
     return out;
   }
 
   if (chg.type !== config.requiredChangeType) {
     push(DECISION.DENY, 'CHG_NOT_NORMAL', `tipo "${chg.type}", atteso "${config.requiredChangeType}".`);
   }
-  if (chg.state === vCanc) { push(DECISION.DENY, 'CHG_CANCELED', 'CHG annullata.'); return out; }
+  if (chg.state_label === L.canceled) { push(DECISION.DENY, 'CHG_CANCELED', 'CHG annullata.'); return out; }
   if (chg.approval === 'rejected') { push(DECISION.DENY, 'CHG_REJECTED', 'CHG rifiutata.'); return out; }
   if (chg.approval !== 'approved') {
     push(DECISION.DENY, 'CHG_NOT_APPROVED', `CHG non approvata (approval="${chg.approval}").`);
     return out;
   }
-  if (chg.state === vRev || chg.state === vClosed) {
+  if (chg.state_label === L.review || chg.state_label === L.closed) {
     push(DECISION.DENY, 'CHG_PAST_IMPLEMENT', 'CHG oltre la fase Implement (Review/Closed): autorizzazione non piu\' valida per un nuovo rilascio.');
     return out;
   }
-  if (chg.state !== vImpl) {
+  if (chg.state_label !== L.implement) {
     push(DECISION.WAIT, 'CHG_NOT_IN_IMPLEMENT', 'CHG approvata ma non ancora in Implement: rilascio non ancora consentito.');
   }
 
@@ -132,12 +125,6 @@ async function evaluateChange(declared, ctx, choices) {
   }
 
   // CTASK funzionali
-  const tClosed = choiceValue(choices.taskState, config.taskLabels.closed);
-  const tCanc = choiceValue(choices.taskState, config.taskLabels.canceled);
-  if (tClosed === undefined || tCanc === undefined) {
-    push(DECISION.DENY, 'STATE_CHOICE_MISSING', 'impossibile risolvere gli stati dei CTASK dalle choice dell\'istanza.');
-    return out;
-  }
   const tasks = await reader.findChangeTasks(chg.sys_id);
   const required = env === 'prod'
     ? [[config.authTaskType, 'autorizzazione funzionale'], [config.collaudoTaskType, 'collaudo TEST']]
@@ -146,8 +133,9 @@ async function evaluateChange(declared, ctx, choices) {
     const ofType = tasks.filter((t) => t.change_task_type === type);
     if (ofType.length === 0) { push(DECISION.DENY, 'CTASK_MISSING', `CTASK di ${label} (tipo ${type}) assente.`); continue; }
     for (const t of ofType) {
-      if (t.state === tCanc) push(DECISION.DENY, 'CTASK_CANCELED', `${t.number} (${label}) annullato.`);
-      else if (t.state !== tClosed) push(DECISION.WAIT, 'CTASK_OPEN', `${t.number} (${label}) non ancora chiuso.`);
+      if (!t.state_label) push(DECISION.DENY, 'STATE_LABEL_MISSING', `${t.number} (${label}): etichetta dello stato non disponibile.`);
+      else if (t.state_label === config.taskLabels.canceled) push(DECISION.DENY, 'CTASK_CANCELED', `${t.number} (${label}) annullato.`);
+      else if (t.state_label !== config.taskLabels.closed) push(DECISION.WAIT, 'CTASK_OPEN', `${t.number} (${label}) non ancora chiuso.`);
       else if (!config.positiveCloseCodes.includes(t.close_code)) {
         push(DECISION.DENY, 'CTASK_NOT_SUCCESSFUL', `${t.number} (${label}) chiuso con esito "${t.close_code || 'vuoto'}".`);
       }
@@ -200,13 +188,8 @@ async function evaluate(ctx0) {
     return { decision: combine(reasons), reasons };
   }
   try {
-    const [state, taskState] = await Promise.all([
-      ctx.reader.getChoices('change_request', 'state'),
-      ctx.reader.getChoices('change_task', 'state'),
-    ]);
-    const choices = { state, taskState };
     for (const declared of ctx.manifest.change_ids) {
-      reasons.push(...(await evaluateChange(declared, ctx, choices)));
+      reasons.push(...(await evaluateChange(declared, ctx)));
     }
   } catch (e) {
     if (e instanceof SnUnavailableError) {

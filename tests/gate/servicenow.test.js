@@ -38,7 +38,7 @@ test('401/403 -> SnUnavailableError senza retry', async () => {
 });
 test('risposta non valida -> SnUnavailableError', async () => {
   const r = createReader({ ...base, fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({}) }) });
-  await assert.rejects(r.getChoices('change_request', 'state'), SnUnavailableError);
+  await assert.rejects(r.findChangesByNumber('CHG0030032'), SnUnavailableError);
 });
 test('configurazione incompleta o http -> SnUnavailableError', () => {
   assert.throws(() => createReader({ ...base, password: '' }), SnUnavailableError);
@@ -49,7 +49,13 @@ test('input non validi rifiutati prima della richiesta (no injection nella query
   await assert.rejects(r.findChangesByNumber('CHG1^ORnumberLIKE'), /non valido/);
   await assert.rejects(r.findChangeTasks('x^y'), /non valido/);
 });
-test('getChoices produce la mappa label -> value', async () => {
-  const r = createReader({ ...base, fetchImpl: async () => ok([{ label: 'Implement', value: '-1' }, { label: 'Closed', value: '3' }]) });
-  assert.deepEqual(await r.getChoices('change_request', 'state'), { Implement: '-1', Closed: '3' });
+test('display_value=all: valore e etichetta dello stato, campi appiattiti, nessuna lettura di sys_choice', async () => {
+  const urls = [];
+  const row = { sys_id: { value: 'a'.repeat(32), display_value: 'a'.repeat(32) }, number: { value: 'CHG0030032', display_value: 'CHG0030032' },
+    state: { value: '-1', display_value: 'Implement' }, approval: { value: 'approved', display_value: 'Approved' }, type: { value: 'normal', display_value: 'Normal' }, start_date: { value: '', display_value: '' } };
+  const r = createReader({ ...base, fetchImpl: async (url) => { urls.push(decodeURIComponent(url)); return ok([row]); } });
+  const [c] = await r.findChangesByNumber('CHG0030032');
+  assert.equal(c.state, '-1'); assert.equal(c.state_label, 'Implement'); assert.equal(c.approval, 'approved'); assert.equal(c.type, 'normal');
+  assert.match(urls[0], /sysparm_display_value=all/);
+  assert.ok(urls.every((u) => !u.includes('sys_choice')));
 });

@@ -17,7 +17,7 @@ test('ALLOW PROD: stesso digest di TEST, collaudo chiuso', async () => {
 
 // --- T09
 test('T09 CHG annullata -> DENY', async () => {
-  const h = happy(); h.chg.state = STATE.Canceled;
+  const h = happy(); h.chg.state_label = 'Canceled';
   assert.deepEqual(codes(await evaluate(h.ctx)), ['CHG_CANCELED']);
 });
 test('T09 CHG rifiutata -> DENY', async () => {
@@ -30,13 +30,13 @@ test('CHG con approvazione non ottenuta -> DENY', async () => {
   assert.deepEqual(codes(await evaluate(h.ctx)), ['CHG_NOT_APPROVED']);
 });
 test('CHG gia\' in Review o Closed -> DENY', async () => {
-  for (const s of [STATE.Review, STATE.Closed]) {
-    const h = happy(); h.chg.state = s;
+  for (const s of ['Review', 'Closed']) {
+    const h = happy(); h.chg.state_label = s;
     assert.deepEqual(codes(await evaluate(h.ctx)), ['CHG_PAST_IMPLEMENT']);
   }
 });
 test('CHG approvata ma ancora in Scheduled -> WAIT', async () => {
-  const h = happy(); h.chg.state = STATE.Scheduled;
+  const h = happy(); h.chg.state_label = 'Scheduled';
   const r = await evaluate(h.ctx);
   assert.equal(r.decision, 'WAIT'); assert.deepEqual(codes(r), ['CHG_NOT_IN_IMPLEMENT']);
 });
@@ -60,12 +60,12 @@ test('CAST assente o riferito ad altro digest -> DENY', async () => {
 
 // --- T11
 test('T11 autorizzazione funzionale aperta -> WAIT', async () => {
-  const h = happy(); h.tasks.auth.state = TASK_STATE.Open;
+  const h = happy(); h.tasks.auth.state_label = 'Open';
   const r = await evaluate(h.ctx);
   assert.equal(r.decision, 'WAIT'); assert.deepEqual(codes(r), ['CTASK_OPEN']);
 });
 test('T11 autorizzazione annullata, esito negativo o assente -> DENY', async () => {
-  const a = happy(); a.tasks.auth.state = TASK_STATE.Canceled;
+  const a = happy(); a.tasks.auth.state_label = 'Canceled';
   assert.deepEqual(codes(await evaluate(a.ctx)), ['CTASK_CANCELED']);
   const b = happy(); b.tasks.auth.close_code = 'unsuccessful';
   assert.deepEqual(codes(await evaluate(b.ctx)), ['CTASK_NOT_SUCCESSFUL']);
@@ -73,34 +73,34 @@ test('T11 autorizzazione annullata, esito negativo o assente -> DENY', async () 
   assert.deepEqual(codes(await evaluate(c.ctx)), ['CTASK_MISSING']);
 });
 test('T11 attesa: WAIT poi ALLOW quando il CTASK si chiude', async () => {
-  const h = happy(); h.tasks.auth.state = TASK_STATE.Open;
+  const h = happy(); h.tasks.auth.state_label = 'Open';
   let t = 0; let calls = 0;
-  const res = await evaluateWithWait(() => { calls += 1; if (calls === 3) h.tasks.auth.state = TASK_STATE.Closed; return evaluate(h.ctx); },
+  const res = await evaluateWithWait(() => { calls += 1; if (calls === 3) h.tasks.auth.state_label = 'Closed'; return evaluate(h.ctx); },
     { timeoutMs: 100000, pollMs: 15000, sleep: async (ms) => { t += ms; }, clock: () => t });
   assert.equal(res.decision, 'ALLOW'); assert.equal(calls, 3);
 });
 test('T11 attesa: timeout -> DENY esplicito', async () => {
-  const h = happy(); h.tasks.auth.state = TASK_STATE.Open;
+  const h = happy(); h.tasks.auth.state_label = 'Open';
   let t = 0;
   const res = await evaluateWithWait(() => evaluate(h.ctx), { timeoutMs: 60000, pollMs: 15000, sleep: async (ms) => { t += ms; }, clock: () => t });
   assert.equal(res.decision, 'DENY'); assert.equal(res.timedOut, true);
   assert.ok(codes(res).includes('WAIT_TIMEOUT'));
 });
 test('Collaudo TEST aperto: TEST ALLOW (non richiesto), PROD WAIT', async () => {
-  const t = happy('test'); t.tasks.collaudo.state = TASK_STATE.Open;
+  const t = happy('test'); t.tasks.collaudo.state_label = 'Open';
   assert.equal((await evaluate(t.ctx)).decision, 'ALLOW');
-  const p = happy('prod'); p.tasks.collaudo.state = TASK_STATE.Open;
+  const p = happy('prod'); p.tasks.collaudo.state_label = 'Open';
   const r = await evaluate(p.ctx);
   assert.equal(r.decision, 'WAIT'); assert.deepEqual(codes(r), ['CTASK_OPEN']);
 });
 test('CTASK di tipo planning (governance GitHub) ignorati dal gate', async () => {
-  const h = happy(); h.db.tasks[h.chg.sys_id].push({ sys_id: 'x', number: 'CTASK9', change_task_type: 'planning', state: TASK_STATE.Open, close_code: '' });
+  const h = happy(); h.db.tasks[h.chg.sys_id].push({ sys_id: 'x', number: 'CTASK9', change_task_type: 'planning', state: TASK_STATE.Open, state_label: 'Open', close_code: '' });
   assert.equal((await evaluate(h.ctx)).decision, 'ALLOW');
 });
 
 // --- T12
 test('T12 due CHG, una non autorizzata -> DENY solo per quella', async () => {
-  const a = makeChange(1); const b = makeChange(2, { approval: 'requested', state: STATE.Assess });
+  const a = makeChange(1); const b = makeChange(2, { approval: 'requested', state: STATE.Assess, state_label: 'Assess' });
   const ta = makeTasks(); const tb = makeTasks();
   const db = { changes: { [a.number]: [a], [b.number]: [b] }, tasks: { [a.sys_id]: [ta.auth, ta.collaudo], [b.sys_id]: [tb.auth, tb.collaudo] } };
   const h = happy('prod');
@@ -146,8 +146,10 @@ test('T14 finestra scaduta -> DENY; non ancora aperta -> WAIT', async () => {
 test('Dato mancante o choice non risolvibili -> DENY', async () => {
   const a = happy(); delete a.chg.approval;
   assert.deepEqual(codes(await evaluate(a.ctx)), ['FIELD_MISSING']);
-  const b = happy(); b.db.noChoices = true;
-  assert.deepEqual(codes(await evaluate(b.ctx)), ['STATE_CHOICE_MISSING']);
+  const b = happy(); delete b.chg.state_label;
+  assert.deepEqual(codes(await evaluate(b.ctx)), ['STATE_LABEL_MISSING']);
+  const c = happy(); delete c.tasks.auth.state_label;
+  assert.deepEqual(codes(await evaluate(c.ctx)), ['STATE_LABEL_MISSING']);
 });
 
 // --- Manifest, digest, riferimenti ambigui, completezza
@@ -191,13 +193,10 @@ test('Errore imprevisto del reader -> DENY (mai ALLOW)', async () => {
   const r = await evaluate(h.ctx);
   assert.equal(r.decision, 'DENY'); assert.deepEqual(codes(r), ['GATE_ERROR']);
 });
-test('Gli stati sono risolti dalle choice, non da valori fissi', async () => {
-  // Choice con valori diversi: la CHG in "Implement" (valore 7) passa solo se la mappa e' quella dell'istanza.
+test('Gli stati si confrontano per etichetta dell\'istanza, non per valore numerico', async () => {
   const h = happy();
-  const custom = { 'New': '1', Implement: '7', Canceled: '9', Review: '8', Closed: '10' };
-  h.ctx.reader = { ...fakeReader(h.db), getChoices: async (t) => (t === 'change_request' ? custom : { Closed: '3', Canceled: '4' }) };
-  h.chg.state = '7';
+  h.chg.state = '7'; h.chg.state_label = 'Implement'; // valore qualunque, etichetta Implement
   assert.equal((await evaluate(h.ctx)).decision, 'ALLOW');
-  h.chg.state = STATE.Implement; // '-1' non e' piu' Implement
+  h.chg.state = STATE.Implement; h.chg.state_label = 'Assess'; // '-1' non basta senza l'etichetta giusta
   assert.equal((await evaluate(h.ctx)).decision, 'WAIT');
 });

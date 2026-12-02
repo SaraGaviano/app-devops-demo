@@ -9,12 +9,12 @@ const DIGEST = `sha256:${'a'.repeat(64)}`;
 function sid(n) { return String(n).padStart(32, '0'); }
 
 function makeChange(n, over = {}) {
-  return { sys_id: sid(n), number: `CHG003${String(n).padStart(4, '0')}`, state: STATE.Implement, approval: 'approved', type: 'normal', start_date: '', end_date: '', ...over };
+  return { sys_id: sid(n), number: `CHG003${String(n).padStart(4, '0')}`, state: STATE.Implement, state_label: 'Implement', approval: 'approved', type: 'normal', start_date: '', end_date: '', ...over };
 }
 function makeTasks(over = {}) {
-  const auth = { sys_id: sid(91), number: 'CTASK1', change_task_type: 'review', state: TASK_STATE.Closed, close_code: 'successful' };
-  const collaudo = { sys_id: sid(92), number: 'CTASK2', change_task_type: 'testing', state: TASK_STATE.Closed, close_code: 'successful' };
-  const dev = { sys_id: sid(93), number: 'CTASK3', change_task_type: 'implementation', state: TASK_STATE.Open, close_code: '' };
+  const auth = { sys_id: sid(91), number: 'CTASK1', change_task_type: 'review', state: TASK_STATE.Closed, state_label: 'Closed', close_code: 'successful' };
+  const collaudo = { sys_id: sid(92), number: 'CTASK2', change_task_type: 'testing', state: TASK_STATE.Closed, state_label: 'Closed', close_code: 'successful' };
+  const dev = { sys_id: sid(93), number: 'CTASK3', change_task_type: 'implementation', state: TASK_STATE.Open, state_label: 'Open', close_code: '' };
   return { auth: { ...auth, ...(over.auth || {}) }, collaudo: { ...collaudo, ...(over.collaudo || {}) }, dev, extra: over.extra || [] };
 }
 
@@ -23,11 +23,6 @@ function fakeReader(db) {
   return {
     async findChangesByNumber(number) { if (db.unavailable) throw new SnUnavailableError('timeout'); return db.changes[number] || []; },
     async findChangeTasks(sysId) { if (db.unavailable) throw new SnUnavailableError('timeout'); return db.tasks[sysId] || []; },
-    async getChoices(table) {
-      if (db.unavailable) throw new SnUnavailableError('timeout');
-      if (db.noChoices) return {};
-      return table === 'change_request' ? STATE : TASK_STATE;
-    },
   };
 }
 
