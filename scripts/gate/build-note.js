@@ -5,8 +5,14 @@
 const fs = require('node:fs');
 const { buildNote } = require('./write-evidence');
 
+// Solo a PROD riuscito (gate ALLOW e deploy success) aggiunge il campo che segnala il rilascio sulla CHG:
+// in ServiceNow innesca la chiusura dei CTASK Implementation. In ogni altro caso scrive solo la work note.
 function detailsFor({ environment, gate, deploy }) {
-  return JSON.stringify({ work_notes: buildNote({ gate, deploy, environment }) });
+  const details = { work_notes: buildNote({ gate, deploy, environment }) };
+  if (environment === 'prod' && gate && gate.decision === 'ALLOW' && deploy && deploy.deploy_status === 'success') {
+    details.x_snc_chg_demo_prod_release = [deploy.finished_at, gate.package_id, gate.run_url].filter(Boolean).join(' | ');
+  }
+  return JSON.stringify(details);
 }
 
 if (require.main === module) {

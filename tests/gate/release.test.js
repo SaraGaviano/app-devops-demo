@@ -78,3 +78,16 @@ test('build-note: JSON con la sola work_notes, senza segreti', () => {
   const d = JSON.parse(detailsFor({ environment: 'test', gate: { decision: 'ALLOW', reasons: [], package_id: 'pkg-1' }, deploy: { deploy_status: 'success' } }));
   assert.deepEqual(Object.keys(d), ['work_notes']); assert.match(d.work_notes, /Gate: ALLOW/); assert.match(d.work_notes, /Deploy test: success/);
 });
+
+test('build-note: il campo di rilascio compare solo con PROD, gate ALLOW e deploy riuscito', () => {
+  const { detailsFor } = require('../../scripts/gate/build-note');
+  const gate = { decision: 'ALLOW', reasons: [], package_id: 'pkg-1.11.0', run_url: 'https://github.com/o/r/actions/runs/9' };
+  const ok = JSON.parse(detailsFor({ environment: 'prod', gate, deploy: { deploy_status: 'success', finished_at: '2026-12-02T17:11:10Z' } }));
+  assert.equal(ok.x_snc_chg_demo_prod_release, '2026-12-02T17:11:10Z | pkg-1.11.0 | https://github.com/o/r/actions/runs/9');
+  const test_ = JSON.parse(detailsFor({ environment: 'test', gate, deploy: { deploy_status: 'success' } }));
+  assert.equal(test_.x_snc_chg_demo_prod_release, undefined);
+  const denied = JSON.parse(detailsFor({ environment: 'prod', gate: { ...gate, decision: 'DENY' }, deploy: null }));
+  assert.equal(denied.x_snc_chg_demo_prod_release, undefined);
+  const failed = JSON.parse(detailsFor({ environment: 'prod', gate, deploy: { deploy_status: 'failure' } }));
+  assert.equal(failed.x_snc_chg_demo_prod_release, undefined);
+});
