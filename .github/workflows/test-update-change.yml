@@ -1,0 +1,39 @@
+name: Prova update-change (F4.2 opzione A)
+
+# Prova controllata, da lanciare a mano UNA volta: verifica se servicenow-devops-update-change
+# scrive su una CHG esistente (nata dal RITM, non dalla pipeline) e se accetta `work_notes`.
+# Scrive una work note su una CHG di prova. Non crea CHG, non approva, non cambia stato.
+on:
+  workflow_dispatch:
+    inputs:
+      change_number:
+        description: 'CHG di prova (numero univoco su ServiceNow)'
+        required: true
+        default: 'CHG0030032'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    name: Update change (prova)
+    runs-on: ubuntu-latest
+    steps:
+      - id: details
+        env:
+          CHANGE_NUMBER: ${{ inputs.change_number }}
+        run: |
+          [[ "$CHANGE_NUMBER" =~ ^CHG[0-9]{7,}$ ]] || { echo "::error::numero CHG non valido"; exit 1; }
+          details=$(jq -cn --arg n "Prova update-change da GitHub Actions, run ${GITHUB_RUN_ID}: nessuna modifica di stato." '{work_notes:$n}')
+          echo "details=$details" >> "$GITHUB_OUTPUT"
+      - name: ServiceNow Update Change
+        uses: ServiceNow/servicenow-devops-update-change@v7.1.0
+        with:
+          devops-integration-user-name: ${{ secrets.SN_USER }}
+          devops-integration-user-password: ${{ secrets.SN_PASSWORD }}
+          instance-url: ${{ vars.SN_INSTANCE_URL }}
+          tool-id: ${{ secrets.SN_ORCHESTRATION_TOOL_ID }}
+          context-github: ${{ toJSON(github) }}
+          change-request-number: ${{ inputs.change_number }}
+          change-request-details: ${{ steps.details.outputs.details }}
