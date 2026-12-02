@@ -15,12 +15,12 @@ function buildNote({ gate, deploy, environment }) {
   return lines.join('\n');
 }
 
-async function writeEvidence({ instanceUrl, user, password, manifest, note, fetchImpl = globalThis.fetch, timeoutMs = 30000 }) {
+async function writeEvidence({ instanceUrl, user, password, manifest, note, only, fetchImpl = globalThis.fetch, timeoutMs = 30000 }) {
   if (!instanceUrl || !user || !password) throw new Error('credenziali di scrittura evidenze non configurate');
   const base = String(instanceUrl).replace(/\/+$/, '');
   const auth = `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}`;
   const failures = [];
-  for (const c of manifest.change_ids) {
+  for (const c of manifest.change_ids.filter((x) => !only || x.number === only)) {
     const res = await fetchImpl(`${base}/api/now/table/change_request/${c.sys_id}?sysparm_fields=number`, {
       method: 'PATCH',
       headers: { Authorization: auth, 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -33,14 +33,14 @@ async function writeEvidence({ instanceUrl, user, password, manifest, note, fetc
 }
 
 if (require.main === module) {
-  const [environment, gatePath, manifestPath, deployPath] = process.argv.slice(2);
+  const [environment, gatePath, manifestPath, deployPath, onlyArg] = process.argv.slice(2);
   const read = (p) => (p && fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : null);
   const gate = read(gatePath);
   const manifest = read(manifestPath);
   if (!gate || !manifest) { console.error('gate-result o manifest mancante: nessuna evidenza da scrivere'); process.exit(13); }
   writeEvidence({
     instanceUrl: process.env.SN_INSTANCE_URL, user: process.env.SN_EVIDENCE_USER, password: process.env.SN_EVIDENCE_PASSWORD,
-    manifest, note: buildNote({ gate, deploy: read(deployPath), environment }),
+    manifest, only: onlyArg, note: buildNote({ gate, deploy: read(deployPath), environment }),
   }).then(() => console.log('Evidenze scritte sulle CHG del manifest.'), (e) => { console.error(e.message); process.exit(1); });
 }
 

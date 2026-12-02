@@ -62,3 +62,15 @@ test('evidenze: errore HTTP -> eccezione; credenziali mancanti -> eccezione', as
   await assert.rejects(writeEvidence({ instanceUrl: 'https://x', user: 'u', password: 'p', manifest: declared, note: 'n', fetchImpl: async () => ({ ok: false, status: 403 }) }), /CHG0030032: HTTP 403/);
   await assert.rejects(writeEvidence({ instanceUrl: 'https://x', user: '', password: '', manifest: declared, note: 'n' }), /credenziali/);
 });
+
+test('evidenze: filtro --only scrive solo sulla CHG indicata', async () => {
+  const m = { change_ids: [{ number: 'CHG0030032', sys_id: 'a'.repeat(32) }, { number: 'CHG0030040', sys_id: 'b'.repeat(32) }] };
+  const urls = [];
+  await writeEvidence({ instanceUrl: 'https://x', user: 'u', password: 'p', manifest: m, note: 'n', only: 'CHG0030040', fetchImpl: async (u) => { urls.push(u); return { ok: true, status: 200 }; } });
+  assert.equal(urls.length, 1); assert.match(urls[0], /b{32}/);
+});
+test('build-note: JSON con la sola work_notes, senza segreti', () => {
+  const { detailsFor } = require('../../scripts/gate/build-note');
+  const d = JSON.parse(detailsFor({ environment: 'test', gate: { decision: 'ALLOW', reasons: [], package_id: 'pkg-1' }, deploy: { deploy_status: 'success' } }));
+  assert.deepEqual(Object.keys(d), ['work_notes']); assert.match(d.work_notes, /Gate: ALLOW/); assert.match(d.work_notes, /Deploy test: success/);
+});

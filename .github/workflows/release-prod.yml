@@ -142,11 +142,32 @@ jobs:
           name: prod-evidence
           path: prod-evidence.json
 
-  evidence:
-    name: Evidenze sulle CHG
-    needs: [validate, gate, deploy]
+  changes:
+    name: CHG del pacchetto
+    needs: validate
     if: ${{ always() && needs.validate.result == 'success' }}
     runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.l.outputs.list }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: pkg
+          run-id: ${{ needs.validate.outputs.package_run_id }}
+          github-token: ${{ github.token }}
+      - id: l
+        run: echo "list=$(jq -c '[.change_ids[].number]' pkg/manifest.json)" >> "$GITHUB_OUTPUT"
+
+  evidence:
+    name: Evidenze sulla CHG
+    needs: [validate, changes, gate, deploy]
+    if: ${{ always() && needs.validate.result == 'success' && needs.changes.result == 'success' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        change: ${{ fromJSON(needs.changes.outputs.list) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -165,9 +186,27 @@ jobs:
           name: prod-evidence
           path: ev
         continue-on-error: true
-      - name: Scrivi esito sulle CHG (identita' separata dal gate)
+      - id: note
+        run: node scripts/gate/build-note.js prod ev/gate-result.json ev/prod-evidence.json
+      # CHG con categoria DevOps: action ufficiale (identita' di integrazione Change Velocity)
+      - name: ServiceNow Update Change
+        id: uc
+        continue-on-error: true
+        uses: ServiceNow/servicenow-devops-update-change@v7.1.0
+        with:
+          devops-integration-user-name: ${{ secrets.SN_USER }}
+          devops-integration-user-password: ${{ secrets.SN_PASSWORD }}
+          instance-url: ${{ vars.SN_INSTANCE_URL }}
+          tool-id: ${{ secrets.SN_ORCHESTRATION_TOOL_ID }}
+          context-github: ${{ toJSON(github) }}
+          change-request-number: ${{ matrix.change }}
+          change-request-details: ${{ steps.note.outputs.details }}
+      # Ripiego per CHG non DevOps (es. create prima di F5): REST con l'identita' di scrittura delle evidenze
+      - name: Ripiego REST (CHG non DevOps)
+        if: ${{ steps.uc.outcome == 'failure' }}
         env:
           SN_INSTANCE_URL: ${{ vars.SN_INSTANCE_URL }}
           SN_EVIDENCE_USER: ${{ secrets.SN_EVIDENCE_USER }}
           SN_EVIDENCE_PASSWORD: ${{ secrets.SN_EVIDENCE_PASSWORD }}
-        run: node scripts/gate/write-evidence.js prod ev/gate-result.json pkg/manifest.json ev/prod-evidence.json
+          CHANGE: ${{ matrix.change }}
+        run: node scripts/gate/write-evidence.js prod ev/gate-result.json pkg/manifest.json ev/prod-evidence.json "$CHANGE"
