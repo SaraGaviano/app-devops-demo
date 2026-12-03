@@ -6,4 +6,11 @@ function moltiplica(a, b) {
   return a * b;
 }
 
-module.exports = { somma, moltiplica };
+function dividi(a, b) {
+  if (b === 0) {
+    throw new RangeError('Divisione per zero');
+  }
+  return a / b;
+}
+
+module.exports = { somma, moltiplica, dividi };
