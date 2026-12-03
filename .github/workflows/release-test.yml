@@ -60,7 +60,7 @@ jobs:
           tool-id: ${{ secrets.SN_ORCHESTRATION_TOOL_ID }}
           context-github: ${{ toJSON(github) }}
           job-name: 'Build'
-          artifacts: '[{"name": "com:app-devops-demo","version": "1.${{ github.run_number }}","semanticVersion": "1.${{ github.run_number }}.0","repositoryName": "${{ github.repository }}"}]'
+          artifacts: '[{"name": "com:app-devops-demo","version": "1.0.${{ github.run_id }}","semanticVersion": "1.0.${{ github.run_id }}","repositoryName": "${{ github.repository }}"}]'
 
   cast:
     name: CAST (simulato)
