@@ -2,4 +2,8 @@ function somma(a, b) {
   return a + b;
 }
 
-module.exports = { somma };
+function moltiplica(a, b) {
+  return a * b;
+}
+
+module.exports = { somma, moltiplica };
